@@ -1,76 +1,84 @@
 # TexturesHowIWant
 
-> Weapon gear and character textures ignore texture settings, allowing you to set textures however and keep them high
-
-**Author:** Meowcat  
-**Version:** 1.0.0  
-**SPT Version:** 4.1.6  
-**License:** Apache-2.0
+A lightweight, event-driven BepInEx 5 plugin for **SPT 4.1.x (Unity 2022.3 LTS)** that keeps weapons, attachments, optics, wearable gear, first-person hands, and character models at full **High (`mip 0`)** resolution while allowing Escape from Tarkov’s global **Texture Quality** setting to run at **Medium** or **Low**.
 
 ---
 
-## What This Mod Does
+## Overview & How It Works
 
-Describe what your mod does here.
+In Unity 2022, setting Escape from Tarkov’s **Texture Quality** to **Medium** or **Low** sets `QualitySettings.globalTextureMipmapLimit` to `1` or `2`, downscaling every `Texture2D` in memory across both the environment and player equipment.
 
-This template includes a Harmony patch example using SPT's `ModulePatch` system. The example is in `Patches/` and is disabled until you enable it in `Plugin.cs`.
+**TexturesHowIWant** hooks two lifecycle events via Harmony with zero per-frame (`Update`) overhead:
+1. **`EFT.AssetsManager.AssetPoolObject.OnGetFromPool` (`PooledItemPrefabPatch`):** Promotes all `Texture2D` properties across pooled weapons, weapon mods, optics, helmets, NVGs, headsets, rigs, armor, backpacks, and loot items.
+2. **`PlayerBody.Init` (`PlayerBodyInitPatch`):** Promotes base character models, heads, clothing (`LoddedSkin`), boots, and first-person arms/hands/watches across the menu preview, local player, and (optionally) other PMCs and bots.
 
-### How Patches Work
-
-1. Create a class that inherits `ModulePatch`.
-2. Override `GetTargetMethod()` to specify which game method to patch.
-3. Add `[PatchPrefix]` and/or `[PatchPostfix]` static methods.
-4. Enable the example in `Plugin.Awake()` by uncommenting `new Patches.ExamplePatch().Enable()`.
-
----
-
-## Requirements
-
-- [SPT](https://sp-mod.com/) 4.1.2 or later 4.1.x installed (BepInEx is included)
-- .NET SDK (`netstandard2.1`-compatible) for building from source
-
----
-
-## Building
-
-```sh
-cd TexturesHowIWant
-dotnet build -c Release
+Each unique `Texture2D` instance ID is tracked in a `HashSet<int>` and promoted once via:
+```csharp
+tex2d.ignoreMipmapLimit = true;
+tex2d.requestedMipmapLevel = 0;
 ```
-
-The PostBuild target automatically copies the compiled DLL to your SPT installation's `BepInEx\plugins\` folder.
-The project also packages the mod into a distributable `TexturesHowIWant.zip` ready to be uploaded.
+Static world geometry, terrain, buildings, and foliage never pass through these hooks and remain at the global mipmap limit—typically saving **4–5.5+ GB of VRAM** on modded setups while preserving crisp first-person and character visuals.
 
 ---
 
-## Installation
+## Installation (Pre-Built Release)
 
-1. Build the project (see above) **or** download the latest release DLL.
-2. Copy `TexturesHowIWant.dll` to `<SPT install>\BepInEx\plugins\`.
-3. Launch SPT as usual.
+1. Extract the release `.zip` directly into your root SPT installation folder so that the DLL lands at:
+   ```text
+   <SPT_ROOT>/BepInEx/plugins/Meowcat.TexturesHowIWant.dll
+   ```
+2. Launch SPT, open **Settings -> Graphics**, and set **Texture Quality** to **Medium** (or **Low**).
+3. *(Optional)* Press **F12** in-game or edit `BepInEx/config/Meowcat.TexturesHowIWant.cfg` to adjust settings.
+
+---
+
+## Configuration Options
+
+| Setting | Default | Description |
+| :--- | :--- | :--- |
+| `Force High Resolution Weapons & Gear` | `true` | Promotes weapon, attachment, hand/clothing, and rig/armor textures to `mip 0`. Requires game restart to revert textures already promoted in memory. |
+| `Include Other PMCs & Bots` | `true` | Promotes character heads, clothing, and hands on AI bots and other PMCs (shared pooled weapons/gear are promoted globally). |
+| `Enable Logging` | `false` | Writes summary counts of promoted textures to `BepInEx/LogOutput.log`. |
+| `Enable Debug Logging` | `false` | Writes every promoted texture name and resolution to `LogOutput.log` (recommended `false` for normal gameplay). |
+
+---
+
+## Building from Source
+
+### Prerequisites
+* **.NET SDK** supporting **`netstandard2.1`** (.NET 6.0+ SDK or Visual Studio 2022 / Rider).
+* A working **SPT 4.1.x** installation (default project paths assume `C:\Games\SPT-4.1`).
+
+### Build Steps
+1. Clone the repository:
+   ```bash
+   git clone https://github.com
+   cd TexturesHowIWant
+   ```
+2. If your SPT 4.1 installation is not located at `C:\Games\SPT-4.1`, update the `<HintPath>` and `PostBuild` copy paths in `Meowcat.TexturesHowIWant.csproj` (or pass `-p:SptDir="D:\Your\SPT\Path"` if using the parameterized `.csproj`).
+3. Build the Release DLL:
+   ```bash
+   dotnet build -c Release
+   ```
+4. Building automatically copies `Meowcat.TexturesHowIWant.dll` into `BepInEx\plugins\` and packages a ready-to-distribute `Meowcat.TexturesHowIWant.zip` in the project root via the `PackageModForDistribution` MSBuild target.
 
 ---
 
 ## Project Structure
 
-```
+```text
 TexturesHowIWant/
-├── TexturesHowIWant.csproj   <- project file with DLL references
-├── Plugin.cs              <- BepInEx plugin entry point
+├── Plugin.cs                                  # BepInEx entry point, config bindings, and Texture2D promotion helper
 ├── Patches/
-│   └── ExamplePatch.cs    <- Harmony patch example (Prefix/Postfix)
-├── README.md
-└── .gitignore
+│   └── PlayerAndWeaponTexturePatches.cs       # Harmony postfixes for PlayerBody.Init and AssetPoolObject.OnGetFromPool
+├── Meowcat.TexturesHowIWant.csproj            # netstandard2.1 project file, SPT references, and auto-zip packaging target
+├── LICENSE                                    # Apache License 2.0
+└── README.md
 ```
 
 ---
 
-## Learning Resources
-
-| Resource | URL |
-|---|---|
-| SPT Client Mod Migration (4.1) | https://wiki.sp-tushonka.com/en/modding/SPT_41_Modding/Client_40_to_41 |
-| Harmony Patching Docs | https://harmony.pardeike.net/articles/patching.html |
-| SPT Wiki Modding Resources | https://wiki.sp-tushonka.com/en/modding/Modding_Resources |
-
----
+## License & Disclosure
+- **License:** Licensed under the [Apache License 2.0](LICENSE).
+- **Author:** Meowcat
+- **AI Assistance Disclosure:** This project’s architecture, Harmony patch implementation, and documentation were developed with the assistance of an AI coding assistant. All source code was reviewed, built, and verified in live SPT 4.1.x raids by the author.
