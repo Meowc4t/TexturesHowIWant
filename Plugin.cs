@@ -38,7 +38,7 @@ namespace Meowcat.TexturesHowIWant
                 "General",
                 "Include Other PMCs & Bots",
                 true,
-                "Also keeps clothing, armor, and weapon textures sharp on other PMCs and bots (minimal VRAM cost compared to world/terrain textures)."
+                "Also keeps character heads, clothing, and hands sharp on other PMCs and bots (pooled weapons and gear are always promoted globally)."
             );
 
             EnableLogging = Config.Bind(
@@ -94,6 +94,7 @@ namespace Meowcat.TexturesHowIWant
                             ProcessedTextureIds.Add(tex2d.GetInstanceID()))
                         {
                             tex2d.ignoreMipmapLimit = true;
+                            tex2d.requestedMipmapLevel = 0;
                             promoted++;
 
                             if (dumpNames)
