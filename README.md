@@ -1,84 +1,64 @@
-# TexturesHowIWant
+# TexturesHowIWant v2.0.0-alpha.1 — Offline SPT 4.1.* AssetBundle Texture Patcher
 
-A lightweight, event-driven BepInEx 5 plugin for **SPT 4.1.x (Unity 2022.3 LTS)** that keeps weapons, attachments, optics, wearable gear, first-person hands, and character models at full **High (`mip 0`)** resolution while allowing Escape from Tarkov’s global **Texture Quality** setting to run at **Medium** or **Low**.
+**Run Tarkov on `Low` or `Medium` Texture Quality with `Mip Streaming = OFF` (potentially saving gigabytes of VRAM and eliminating streaming stutters) while keeping your Weapons, Ammo, Attachments, Scopes, Tactical Gear, Outfits, and First-Person Hands at full `High` (`mip 0`) resolution.**
 
----
-
-## Overview & How It Works
-
-In Unity 2022, setting Escape from Tarkov’s **Texture Quality** to **Medium** or **Low** sets `QualitySettings.globalTextureMipmapLimit` to `1` or `2`, downscaling every `Texture2D` in memory across both the environment and player equipment.
-
-**TexturesHowIWant** hooks two lifecycle events via Harmony with zero per-frame (`Update`) overhead:
-1. **`EFT.AssetsManager.AssetPoolObject.OnGetFromPool` (`PooledItemPrefabPatch`):** Promotes all `Texture2D` properties across pooled weapons, weapon mods, optics, helmets, NVGs, headsets, rigs, armor, backpacks, and loot items.
-2. **`PlayerBody.Init` (`PlayerBodyInitPatch`):** Promotes base character models, heads, clothing (`LoddedSkin`), boots, and first-person arms/hands/watches across the menu preview, local player, and (optionally) other PMCs and bots.
-
-Each unique `Texture2D` instance ID is tracked in a `HashSet<int>` and promoted once via:
-```csharp
-tex2d.ignoreMipmapLimit = true;
-tex2d.requestedMipmapLevel = 0;
-```
-Static world geometry, terrain, buildings, and foliage never pass through these hooks and remain at the global mipmap limit—typically saving **4–5.5+ GB of VRAM** on modded setups while preserving crisp first-person and character visuals.
+> **OFFLINE SPT 4.1.* ONLY — NEVER USE ON LIVE EFT**
+> This tool patches `.bundle` files on disk and supports **SPT 4.1.\*** only. **Never** run it on a live BSG EFT installation. Always keep backups enabled and restore original files before updating SPT.
 
 ---
 
-## Installation (Pre-Built Release)
-
-1. Extract the release `.zip` directly into your root SPT installation folder so that the DLL lands at:
-   ```text
-   <SPT_ROOT>/BepInEx/plugins/Meowcat.TexturesHowIWant.dll
-   ```
-2. Launch SPT, open **Settings -> Graphics**, and set **Texture Quality** to **Medium** (or **Low**).
-3. *(Optional)* Press **F12** in-game or edit `BepInEx/config/Meowcat.TexturesHowIWant.cfg` to adjust settings.
+### Alpha Testing Feedback Wanted (`v2.0.0-alpha.1`)
+This release is marked **Alpha** while gathering broader hardware and modpack telemetry before promoting to a full `v2.0.0` stable release. If you test this build, please leave a comment sharing:
+* Your **GPU & VRAM capacity** (especially **8 GB / 10 GB / 12 GB** cards)
+* Your chosen **in-game preset (`Low` vs. `Medium`)** and patched categories
+* Whether you enabled **Custom Mods (`SPT_Runtime\user\mods` & `BepInEx\plugins`)** and if any mod bundle had issues
 
 ---
 
-## Configuration Options
+### Important Notice for `v1.0.0` Users (Why `v2.0.0` Is Now a Standalone Tool)
+Telemetry testing in **SPT 4.1 (Unity 2022.3.43f1)** proved that BSG compiles item/character bundles with `m_IsReadable = false`, which causes Unity's engine to silently ignore runtime `Texture2D.ignoreMipmapLimit = true` calls from BepInEx plugins when `Mip Streaming` is `OFF`—while turning `Mip Streaming` `ON` causes severe FPS drops and budget stutters.
 
-| Setting | Default | Description |
-| :--- | :--- | :--- |
-| `Force High Resolution Weapons & Gear` | `true` | Promotes weapon, attachment, hand/clothing, and rig/armor textures to `mip 0`. Requires game restart to revert textures already promoted in memory. |
-| `Include Other PMCs & Bots` | `true` | Promotes character heads, clothing, and hands on AI bots and other PMCs (shared pooled weapons/gear are promoted globally). |
-| `Enable Logging` | `false` | Writes summary counts of promoted textures to `BepInEx/LogOutput.log`. |
-| `Enable Debug Logging` | `false` | Writes every promoted texture name and resolution to `LogOutput.log` (recommended `false` for normal gameplay). |
-
----
-
-## Building from Source
-
-### Prerequisites
-* **.NET SDK** supporting **`netstandard2.1`** (.NET 6.0+ SDK or Visual Studio 2022 / Rider).
-* A working **SPT 4.1.x** installation (default project paths assume `C:\Games\SPT-4.1`).
-
-### Build Steps
-1. Clone the repository:
-   ```bash
-   git clone https://github.com
-   cd TexturesHowIWant
-   ```
-2. If your SPT 4.1 installation is not located at `C:\Games\SPT-4.1`, update the `<HintPath>` and `PostBuild` copy paths in `Meowcat.TexturesHowIWant.csproj` (or pass `-p:SptDir="D:\Your\SPT\Path"` if using the parameterized `.csproj`).
-3. Build the Release DLL:
-   ```bash
-   dotnet build -c Release
-   ```
-4. Building automatically copies `Meowcat.TexturesHowIWant.dll` into `BepInEx\plugins\` and packages a ready-to-distribute `Meowcat.TexturesHowIWant.zip` in the project root via the `PackageModForDistribution` MSBuild target.
+**`v2.0.0` fixes this at the root** with a clean, self-contained Windows GUI tool (**`BundlePatcher.exe`**) that patches `m_IgnoreMipmapLimit = true` directly inside your offline SPT AssetBundles (including extensionless `*_gloss_nrm` bundles):
+* **No BepInEx plugin required** (remove `TexturesHowIWant.dll` from `BepInEx\plugins` if you installed `v1.0.0`).
+* **Works with `Mip Streaming = OFF`** — zero streaming stutters and zero extra system RAM usage.
+* **Automatic Backup + `backup-manifest.json`** — backs up every targeted file before patching and includes a **1-click Restore Backup** button.
 
 ---
 
-## Project Structure
-
-```text
-TexturesHowIWant/
-├── Plugin.cs                                  # BepInEx entry point, config bindings, and Texture2D promotion helper
-├── Patches/
-│   └── PlayerAndWeaponTexturePatches.cs       # Harmony postfixes for PlayerBody.Init and AssetPoolObject.OnGetFromPool
-├── Meowcat.TexturesHowIWant.csproj            # netstandard2.1 project file, SPT references, and auto-zip packaging target
-├── LICENSE                                    # Apache License 2.0
-└── README.md
-```
+### Installation & Usage
+1. Ensure **SPT / Escape from Tarkov is closed** (and delete `BepInEx\plugins\TexturesHowIWant.dll` if upgrading from `v1.0.0`).
+2. Extract **`TexturesHowIWant-BundlePatcher-v2.0.0-alpha.1.zip`** anywhere and launch **`BundlePatcher.exe`**.
+3. Browse to your **SPT 4.1.\* Root Folder** (containing `EscapeFromTarkov.exe`).
+4. Toggle the categories you want at full `High` (`mip 0`) resolution:
+   * **Weapons & Ammo** (`weapons`, `items\ammo`)
+   * **Mods & Scopes** (`items\mods`)
+   * **Gear & Armor** (`items\equipment`)
+   * **Clothing & Heads** (`characters`)
+   * **Hands & Gloves** (`hands`)
+   * **Custom Mods** (optional — `SPT_Runtime\user\mods` & `BepInEx\plugins`)
+5. Keep **Create Backup & Manifest** toggled **ON** and click **Backup & Patch** (~60–90 seconds for all ~4,391 bundles / 13,799 textures).
+   * **Disk Space Note:** Enabling all vanilla categories backs up **~4,391 AssetBundles (~20.8 GB)** before patching (and up to **~35 GB** if **Custom Mods** is also toggled ON with large modpacks). Ensure you have enough free drive space before starting, and feel free to delete older timestamped backup folders once you've verified everything in-game.
+6. In Tarkov graphics settings, set **Texture Quality = `Low` (or `Medium`)** and **Mip Streaming = `OFF`**.
 
 ---
 
-## License & Disclosure
-- **License:** Licensed under the [Apache License 2.0](LICENSE).
-- **Author:** Meowcat
-- **AI Assistance Disclosure:** This project’s architecture, Harmony patch implementation, and documentation were developed with the assistance of an AI coding assistant. All source code was reviewed, built, and verified in live SPT 4.1.x raids by the author.
+### Verified Lighthouse Telemetry (`RTX 5080 16 GB`, `9800X3D`, `DSR 150%`, `Mip Streaming = OFF`)
+* **Vanilla `Medium`:** `12,475 MB` peak VRAM (`3,828 MB` free) | `153.3 FPS` avg (`59.5 FPS` 1% low)
+* **Patched `Medium` (`mip 0` items):** `16,108 MB` peak VRAM (`195 MB` free) | `171.3 FPS` avg (`67.0 FPS` 1% low)
+* **Patched `Low` (`mip 0` items — Recommended):** `15,286 MB` peak VRAM (**`1,017 MB` free**) | **`167.0 FPS` avg (`65.9 FPS` 1% low)** — frees **822 MB** of VRAM headroom over Patched Medium while keeping all **13,799** weapon, ammo, optic, gear, outfit, and hand textures at full `High` (`mip 0`)!
+
+*(Tip for **8 GB VRAM GPUs**: Use in-game **Textures = `Low`**, `Mip Streaming = OFF`, and toggle **only** `Weapons & Ammo`, `Mods & Scopes`, and `Hands & Gloves` in `BundlePatcher.exe`.)*
+
+---
+
+### Changelog — `v2.0.0-alpha.1`
+* **Complete Architectural Rewrite:** Replaced non-functional runtime BepInEx promotion with an offline `AssetsTools.NET v3` AssetBundle patcher (`BundlePatcher.exe`) built specifically for **SPT 4.1.\***.
+* **Full Asset Coverage (`13,799` textures):** Detects both `.bundle` and extensionless (`*_gloss_nrm`) Unity AssetBundles via `UnityFS` header magic bytes across weapons, ammo, mods, equipment, characters, and hands (plus optional `SPT_Runtime\user\mods` & `BepInEx\plugins`).
+* **Safe Backup & Manifest Rollback:** Automatically saves timestamped backups with `backup-manifest.json` and supports 1-click restoration.
+
+---
+
+### License & Disclosure
+* **License:** Apache License 2.0 (see `LICENSE` in the GitHub repository).
+* **Author:** Meowcat
+* **AI Assistance Disclosure:** This project’s architecture, `AssetsTools.NET` AssetBundle patcher implementation, WinForms UI, and documentation were developed with the assistance of an AI coding assistant. All source code was reviewed, built, audited, and verified in offline SPT 4.1.\* raids by the author.

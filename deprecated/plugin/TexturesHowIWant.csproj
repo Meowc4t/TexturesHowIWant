@@ -5,7 +5,7 @@
     <RootNamespace>Meowcat.TexturesHowIWant</RootNamespace>
     <Nullable>disable</Nullable>
     <Authors>Meowcat</Authors>
-    <AssemblyVersion>1.0.0</AssemblyVersion>
+    <AssemblyVersion>1.0.1</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
     <Configurations>Debug;Release</Configurations>
     <Version>$(AssemblyVersion)</Version>

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>2.0.0-alpha.1</Version>
+    <AssemblyName>BundlePatcher</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Release single-file, self-contained win-x64 settings -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AssetsTools.NET" Version="3.0.5" />
+    <EmbeddedResource Include="classdata.tpk" />
+  </ItemGroup>
+
+  <!-- Automatically zip the published single-file EXE -->
+  <Target Name="PackageReleaseZip" AfterTargets="Publish" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <ReleaseZipPath>$(ProjectDir)bin\Release\TexturesHowIWant-BundlePatcher-v$(Version).zip</ReleaseZipPath>
+    </PropertyGroup>
+    <Delete Files="$(ReleaseZipPath)" Condition="Exists('$(ReleaseZipPath)')" />
+    <ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(ReleaseZipPath)" Overwrite="true" />
+    <Message Importance="High" Text="Packaged release zip -> $(ReleaseZipPath)" />
+  </Target>
+</Project>

@@ -1,10 +1,10 @@
 using System.Linq;
 using System.Reflection;
 using EFT;
-using EFT.InventoryLogic;
 using HarmonyLib;
 using SPT.Reflection.Patching;
 using UnityEngine;
+using System;
 
 namespace Meowcat.TexturesHowIWant.Patches
 {
@@ -59,6 +59,14 @@ namespace Meowcat.TexturesHowIWant.Patches
                 {
                     Plugin.LogSource.LogInfo($"Global mip limit={QualitySettings.globalTextureMipmapLimit} | Promoted {count} local character textures to High res");
                 }
+
+                if (logSummary)
+                {
+                    Plugin.LogSource.LogInfo(
+                        $"[MipStreaming] In-raid state: active={QualitySettings.streamingMipmapsActive}, budget={QualitySettings.streamingMipmapsMemoryBudget:F0} MB, asyncBuffer={QualitySettings.asyncUploadBufferSize} MB, discardUnused={Texture.streamingTextureDiscardUnusedMips}"
+                    );
+                }
+
                 return;
             }
 
