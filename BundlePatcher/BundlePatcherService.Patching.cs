@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 
@@ -6,35 +7,89 @@ namespace BundlePatcher;
 public static partial class BundlePatcherService
 {
     public static PatchSummary ExecutePatch(
-        IReadOnlyList<string> targets,
+        IReadOnlyDictionary<string, HashSet<string>> categorizedTargets,
         string baseRootForBackup,
         bool createBackup,
+        bool isLightweight,
         string backupRoot,
         byte[] tpkBytes,
         Action<string> log,
         Action<int, int> onProgress)
     {
+        var targets = categorizedTargets.Keys.ToList();
+        var newlyPatchedPathIds = new ConcurrentDictionary<string, List<long>>(StringComparer.OrdinalIgnoreCase);
+
         int backedUp = 0;
+        int reusedExisting = 0;
+        BackupManifest? manifest = null;
+        Dictionary<string, BackupEntry>? entryByOriginal = null;
+
         if (createBackup)
         {
-            log($"Creating backup in: {backupRoot}");
             Directory.CreateDirectory(backupRoot);
-            var manifestEntries = new List<BackupEntry>(targets.Count);
-
-            foreach (string src in targets)
+            manifest = TryLoadBackupManifest(backupRoot) ?? new BackupManifest
             {
-                string rel = src.StartsWith(baseRootForBackup, StringComparison.OrdinalIgnoreCase)
-                    ? Path.GetRelativePath(baseRootForBackup, src)
-                    : Path.GetFileName(src);
-                string dst = Path.Combine(backupRoot, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
-                File.Copy(src, dst, overwrite: true);
-                manifestEntries.Add(new BackupEntry(rel, src));
+                CreatedUtc = DateTime.UtcNow,
+                SptRoot = baseRootForBackup,
+                IsLightweight = isLightweight
+            };
+
+            if (manifest.IsLightweight != isLightweight)
+            {
+                string currentMode = manifest.IsLightweight ? "Lightweight Manifest" : "Full File Copy";
+                string requestedMode = isLightweight ? "Lightweight Manifest" : "Full File Copy";
+                throw new InvalidOperationException(
+                    $"An active backup manifest already exists in {currentMode} mode.\n\n" +
+                    $"Please run 'Restore Backup...' first before switching to {requestedMode} mode."
+                );
+            }
+
+            entryByOriginal = manifest.Entries.ToDictionary(e => e.OriginalFullPath, StringComparer.OrdinalIgnoreCase);
+            log($"Incremental {(isLightweight ? "lightweight manifest" : "backup")} target: {backupRoot} (existing entries: {entryByOriginal.Count})");
+
+            foreach (var (src, cats) in categorizedTargets)
+            {
+                if (entryByOriginal.TryGetValue(src, out var existingEntry))
+                {
+                    bool validExisting = isLightweight || File.Exists(Path.Combine(backupRoot, existingEntry.BackupRelativePath));
+                    if (validExisting)
+                    {
+                        foreach (string c in cats)
+                        {
+                            if (!existingEntry.Categories.Contains(c, StringComparer.OrdinalIgnoreCase))
+                                existingEntry.Categories.Add(c);
+                        }
+                        reusedExisting++;
+                        continue;
+                    }
+                }
+
+                string rel = string.Empty;
+                if (!isLightweight)
+                {
+                    rel = src.StartsWith(baseRootForBackup, StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetRelativePath(baseRootForBackup, src)
+                        : Path.GetFileName(src);
+                    string dst = Path.Combine(backupRoot, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                    File.Copy(src, dst, overwrite: true);
+                }
+
+                var newEntry = new BackupEntry
+                {
+                    BackupRelativePath = rel,
+                    OriginalFullPath = src,
+                    Categories = cats.ToList()
+                };
+                manifest.Entries.Add(newEntry);
+                entryByOriginal[src] = newEntry;
                 backedUp++;
             }
 
-            SaveBackupManifest(backupRoot, manifestEntries);
-            log($"Backup & manifest saved ({backedUp} file(s)). Patching bundles...");
+            SaveBackupManifest(backupRoot, manifest);
+            log(isLightweight
+                ? $"Lightweight manifest initialized ({backedUp} new target(s), {reusedExisting} existing). Patching bundles..."
+                : $"Backup updated: {backedUp} new file(s) copied, {reusedExisting} existing backup(s) preserved. Patching bundles...");
         }
 
         int patchedBundles = 0;
@@ -60,7 +115,7 @@ public static partial class BundlePatcherService
                 {
                     BundleFileInstance bunInst = localAm.LoadBundleFile(bundlePath, unpackIfPacked: true);
                     bool bundleModified = false;
-                    int localTexCount = 0;
+                    var localChangedIds = new List<long>();
 
                     for (int i = 0; i < bunInst.file.BlockAndDirInfo.DirectoryInfos.Count; i++)
                     {
@@ -85,7 +140,7 @@ public static partial class BundlePatcherService
                                 ignoreField.AsBool = true;
                                 texInfo.SetNewData(baseField);
                                 fileModified = true;
-                                localTexCount++;
+                                localChangedIds.Add(texInfo.PathId);
                             }
                         }
 
@@ -122,8 +177,9 @@ public static partial class BundlePatcherService
                         File.Delete(uncompressedPath);
                         File.Move(compressedPath, bundlePath, overwrite: true);
 
+                        newlyPatchedPathIds[bundlePath] = localChangedIds;
                         Interlocked.Increment(ref patchedBundles);
-                        Interlocked.Add(ref updatedTextures, localTexCount);
+                        Interlocked.Add(ref updatedTextures, localChangedIds.Count);
                     }
                     else
                     {
@@ -148,6 +204,18 @@ public static partial class BundlePatcherService
             localAm => localAm.UnloadAll(true)
         );
 
-        return new PatchSummary(backedUp, patchedBundles, updatedTextures, skipped);
+        if (createBackup && manifest != null && entryByOriginal != null && newlyPatchedPathIds.Count > 0)
+        {
+            foreach (var (path, ids) in newlyPatchedPathIds)
+            {
+                if (entryByOriginal.TryGetValue(path, out var entry))
+                {
+                    entry.PatchedTexturePathIds = entry.PatchedTexturePathIds.Union(ids).ToList();
+                }
+            }
+            SaveBackupManifest(backupRoot, manifest);
+        }
+
+        return new PatchSummary(backedUp, reusedExisting, patchedBundles, updatedTextures, skipped);
     }
 }

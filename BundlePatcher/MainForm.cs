@@ -16,10 +16,12 @@ public sealed partial class MainForm : Form
     private readonly Button _pickCustomFolderBtn;
     private readonly Button _pickCustomFileBtn;
     private Button _btnBrowseLoadout = null!;
+    private string? _resolvedLoadoutLabel;
     private List<string>? _resolvedLoadoutTargets;
     private readonly Button _clearCustomBtn;
 
     private readonly ToggleSwitch _chkCreateBackup;
+    private readonly ToggleSwitch _chkLightweightBackup;
     private readonly TextBox _backupRootBox;
     private readonly Button _browseBackupBtn;
 
@@ -36,7 +38,7 @@ public sealed partial class MainForm : Form
         _settings = PatcherSettings.Load();
 
         Text = "TexturesHowIWant v2.1.0-alpha.1 — Offline SPT 4.1.* Bundle Patcher";
-        ClientSize = new Size(1260, 880);
+        ClientSize = new Size(1260, 920);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -51,7 +53,7 @@ public sealed partial class MainForm : Form
         int halfWidth = (fullWidth - gap) / 2;
         int y = margin;
 
-        int topCardHeight = 326;
+        int topCardHeight = 368;
 
         // LEFT CARD: SPT Path & Backup Settings
         var leftCard = CreateCard(margin, y, halfWidth, topCardHeight, "SPT Installation && Backup");
@@ -62,30 +64,34 @@ public sealed partial class MainForm : Form
         string initialSpt = !string.IsNullOrWhiteSpace(_settings.SptRootPath) && Directory.Exists(_settings.SptRootPath)
             ? _settings.SptRootPath
             : DetectInitialSptFolder();
-        _sptPathBox = CreateDarkTextBox(lx, 68, lw - 114, initialSpt);
-        _browseSptBtn = CreateFlatButton("Browse", lx + lw - 104, 67, 104, 30);
+        _sptPathBox = CreateDarkTextBox(lx, 72, lw - 114, initialSpt);
+        _browseSptBtn = CreateFlatButton("Browse", lx + lw - 104, 69, 104, 34);
         _browseSptBtn.Click += (_, _) => PickFolder(_sptPathBox, "Select your main SPT folder");
         leftCard.Controls.AddRange([_sptPathBox, _browseSptBtn]);
 
-        _chkCreateBackup = CreateToggleRow(leftCard, "Create Backup && Manifest", lx, 112, lw, _settings.CreateBackup);
-        leftCard.Controls.Add(CreateMutedLabel("Backup Destination (blank = SPT folder)", lx, 152, lw));
-        _backupRootBox = CreateDarkTextBox(lx, 174, lw - 114, _settings.BackupRootPath, "Default: <SPT>\\BundlePatcher_Backup");
+        _chkCreateBackup = CreateToggleRow(leftCard, "Create Backup && Manifest", lx, 116, lw, _settings.CreateBackup);
+        _chkLightweightBackup = CreateToggleRow(leftCard, "Lightweight Manifest (< 1 MB — In-Place Unpatch)", lx, 154, lw, _settings.LightweightBackup);
+        _chkLightweightBackup.Enabled = _chkCreateBackup.Checked;
+
+        leftCard.Controls.Add(CreateMutedLabel("Backup Destination (blank = SPT folder)", lx, 196, lw));
+        _backupRootBox = CreateDarkTextBox(lx, 222, lw - 114, _settings.BackupRootPath, "Default: <SPT>\\BundlePatcher_Backup");
         _backupRootBox.Enabled = _chkCreateBackup.Checked;
-        _browseBackupBtn = CreateFlatButton("Browse", lx + lw - 104, 173, 104, 30);
+        _browseBackupBtn = CreateFlatButton("Browse", lx + lw - 104, 219, 104, 34);
         _browseBackupBtn.Enabled = _chkCreateBackup.Checked;
         _browseBackupBtn.Click += (_, _) => PickFolder(_backupRootBox, "Select backup destination folder");
         leftCard.Controls.AddRange([_backupRootBox, _browseBackupBtn]);
 
         _chkCreateBackup.CheckedChanged += (_, _) =>
         {
+            _chkLightweightBackup.Enabled = _chkCreateBackup.Checked;
             _backupRootBox.Enabled = _chkCreateBackup.Checked;
             _browseBackupBtn.Enabled = _chkCreateBackup.Checked;
         };
 
-        _chkRememberSettings = CreateToggleRow(leftCard, "Remember Settings (settings.json)", lx, 218, lw, _settings.RememberSettings);
+        _chkRememberSettings = CreateToggleRow(leftCard, "Remember Settings (settings.json)", lx, 266, lw, _settings.RememberSettings);
         _chkRememberSettings.CheckedChanged += (_, _) => SaveCurrentSettings();
 
-        var noteLbl = CreateMutedLabel("Offline SPT only — never use on live EFT.", lx, 266, lw);
+        var noteLbl = CreateMutedLabel("Offline SPT only — never use on live EFT.", lx, 316, lw);
         noteLbl.Height = 32;
         leftCard.Controls.Add(noteLbl);
         Controls.Add(leftCard);
@@ -95,7 +101,7 @@ public sealed partial class MainForm : Form
         int rx = 18;
         int rw = halfWidth - 36;
         int rowY = 50;
-        int rowStep = 44;
+        int rowStep = 48;
 
         _chkWeapons = CreateToggleRow(rightCard, "Weapons && Ammo (weapons, items\\ammo)", rx, rowY, rw, _settings.Weapons); rowY += rowStep;
         _chkMods = CreateToggleRow(rightCard, "Mods && Scopes (items\\mods)", rx, rowY, rw, _settings.Mods); rowY += rowStep;
@@ -108,30 +114,32 @@ public sealed partial class MainForm : Form
         y += topCardHeight + gap;
 
         // MIDDLE CARD: Optional Profile Loadout, Folder, or Single .bundle Override
-        var customCard = CreateCard(margin, y, fullWidth, 104, "Optional Override — Target Equipped Profile Loadout, Folder, or Single .bundle");
+        var customCard = CreateCard(margin, y, fullWidth, 112, "Optional Override — Target Equipped Profile Loadout, Folder, or Single .bundle");
         _customTargetBox = CreateDarkTextBox(18, 50, fullWidth - 574, string.Empty, "Leave empty to use categories above, or pick Loadout / Folder / .bundle...");
         _customTargetBox.TextChanged += (_, _) =>
         {
             if (!_customTargetBox.Text.StartsWith("[Profile Loadout]", StringComparison.Ordinal))
             {
                 _resolvedLoadoutTargets = null;
+                _resolvedLoadoutLabel = null;
             }
             UpdatePresetEnabledState();
         };
 
-        _btnBrowseLoadout = CreateFlatButton("Loadout...", fullWidth - 544, 49, 130, 30);
+        _btnBrowseLoadout = CreateFlatButton("Loadout...", fullWidth - 544, 47, 130, 34);
         _btnBrowseLoadout.Click += (_, _) => OnBrowseLoadout();
 
-        _pickCustomFolderBtn = CreateFlatButton("Folder...", fullWidth - 404, 49, 126, 30);
+        _pickCustomFolderBtn = CreateFlatButton("Folder...", fullWidth - 404, 47, 126, 34);
         _pickCustomFolderBtn.Click += (_, _) => PickFolder(_customTargetBox, "Select a folder containing .bundle files");
 
-        _pickCustomFileBtn = CreateFlatButton(".bundle...", fullWidth - 268, 49, 130, 30);
+        _pickCustomFileBtn = CreateFlatButton(".bundle...", fullWidth - 268, 47, 130, 34);
         _pickCustomFileBtn.Click += (_, _) => PickBundleFile();
 
-        _clearCustomBtn = CreateFlatButton("Clear", fullWidth - 128, 49, 110, 30);
+        _clearCustomBtn = CreateFlatButton("Clear", fullWidth - 128, 47, 110, 34);
         _clearCustomBtn.Click += (_, _) =>
         {
             _resolvedLoadoutTargets = null;
+            _resolvedLoadoutLabel = null;
             _customTargetBox.Clear();
         };
 

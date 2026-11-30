@@ -14,15 +14,28 @@ public sealed record PatchSelection(
     string CustomTargetPath
 );
 
-public sealed record PatchSummary(int BackedUp, int PatchedBundles, int UpdatedTextures, int Skipped);
+public sealed record PatchSummary(int BackedUp, int ReusedExisting, int PatchedBundles, int UpdatedTextures, int Skipped);
 
-public sealed record BackupEntry(string BackupRelativePath, string OriginalFullPath);
+public sealed class BackupEntry
+{
+    public string BackupRelativePath { get; set; } = string.Empty;
+    public string OriginalFullPath { get; set; } = string.Empty;
+    public List<string> Categories { get; set; } = new();
+    public List<long> PatchedTexturePathIds { get; set; } = new();
+}
 
-public sealed record BackupManifest(DateTime CreatedUtc, List<BackupEntry> Entries);
+public sealed class BackupManifest
+{
+    public DateTime CreatedUtc { get; set; }
+    public string SptRoot { get; set; } = string.Empty;
+    public bool IsLightweight { get; set; }
+    public List<BackupEntry> Entries { get; set; } = new();
+}
 
 public static partial class BundlePatcherService
 {
     public const string ManifestFileName = "backup-manifest.json";
+    public const string CurrentBackupFolderName = "Current";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
@@ -44,10 +57,7 @@ public static partial class BundlePatcherService
         }
 
         string diskPath = Path.Combine(AppContext.BaseDirectory, "classdata.tpk");
-        if (File.Exists(diskPath))
-        {
-            return File.ReadAllBytes(diskPath);
-        }
+        if (File.Exists(diskPath)) return File.ReadAllBytes(diskPath);
 
         throw new FileNotFoundException("classdata.tpk was neither embedded in the executable nor found next to BundlePatcher.exe.");
     }
@@ -62,10 +72,7 @@ public static partial class BundlePatcherService
             return false;
         }
 
-        if (filePath.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
+        if (filePath.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase)) return true;
 
         try
         {
@@ -73,13 +80,8 @@ public static partial class BundlePatcherService
             if (fs.Length < 7) return false;
             Span<byte> header = stackalloc byte[7];
             return fs.Read(header) == 7 &&
-                   header[0] == (byte)'U' &&
-                   header[1] == (byte)'n' &&
-                   header[2] == (byte)'i' &&
-                   header[3] == (byte)'t' &&
-                   header[4] == (byte)'y' &&
-                   header[5] == (byte)'F' &&
-                   header[6] == (byte)'S';
+                   header[0] == (byte)'U' && header[1] == (byte)'n' && header[2] == (byte)'i' &&
+                   header[3] == (byte)'t' && header[4] == (byte)'y' && header[5] == (byte)'F' && header[6] == (byte)'S';
         }
         catch
         {
@@ -120,18 +122,28 @@ public static partial class BundlePatcherService
         }
     }
 
-    public static List<string> CollectTargetBundles(PatchSelection sel, out string baseRootForBackup)
+    public static Dictionary<string, HashSet<string>> CollectCategorizedTargets(PatchSelection sel, out string baseRootForBackup)
     {
-        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string custom = sel.CustomTargetPath.Trim().Trim('"');
+        var map = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
+        void AddFile(string fullPath, string category)
+        {
+            if (!map.TryGetValue(fullPath, out var cats))
+            {
+                cats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                map[fullPath] = cats;
+            }
+            cats.Add(category);
+        }
+
+        string custom = sel.CustomTargetPath.Trim().Trim('"');
         if (!string.IsNullOrWhiteSpace(custom))
         {
             if (File.Exists(custom) && IsUnityBundleFile(custom))
             {
                 baseRootForBackup = Path.GetDirectoryName(Path.GetFullPath(custom)) ?? AppContext.BaseDirectory;
-                files.Add(Path.GetFullPath(custom));
-                return files.ToList();
+                AddFile(Path.GetFullPath(custom), "Override");
+                return map;
             }
 
             if (Directory.Exists(custom))
@@ -139,9 +151,9 @@ public static partial class BundlePatcherService
                 baseRootForBackup = Path.GetFullPath(custom);
                 foreach (string f in Directory.EnumerateFiles(custom, "*", SearchOption.AllDirectories))
                 {
-                    if (IsUnityBundleFile(f)) files.Add(Path.GetFullPath(f));
+                    if (IsUnityBundleFile(f)) AddFile(Path.GetFullPath(f), "Override");
                 }
-                return files.ToList();
+                return map;
             }
 
             throw new DirectoryNotFoundException($"Custom path not found: {custom}");
@@ -153,97 +165,33 @@ public static partial class BundlePatcherService
         baseRootForBackup = Path.GetFullPath(sptRoot);
         string contentRoot = Path.Combine(sptRoot, "EscapeFromTarkov_Data", "StreamingAssets", "Windows", "assets", "content");
 
-        void AddTree(string dir)
+        void AddTree(string dir, string category)
         {
             if (!Directory.Exists(dir)) return;
             foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
             {
-                if (IsUnityBundleFile(f)) files.Add(Path.GetFullPath(f));
+                if (IsUnityBundleFile(f)) AddFile(Path.GetFullPath(f), category);
             }
         }
 
         if (sel.Weapons)
         {
-            AddTree(Path.Combine(contentRoot, "weapons"));
-            AddTree(Path.Combine(contentRoot, "items", "ammo"));
+            AddTree(Path.Combine(contentRoot, "weapons"), "Weapons & Ammo");
+            AddTree(Path.Combine(contentRoot, "items", "ammo"), "Weapons & Ammo");
         }
-        if (sel.Mods) AddTree(Path.Combine(contentRoot, "items", "mods"));
-        if (sel.Equipment) AddTree(Path.Combine(contentRoot, "items", "equipment"));
-        if (sel.Characters) AddTree(Path.Combine(contentRoot, "characters"));
-        if (sel.Hands) AddTree(Path.Combine(contentRoot, "hands"));
+        if (sel.Mods) AddTree(Path.Combine(contentRoot, "items", "mods"), "Mods & Scopes");
+        if (sel.Equipment) AddTree(Path.Combine(contentRoot, "items", "equipment"), "Gear & Armor");
+        if (sel.Characters) AddTree(Path.Combine(contentRoot, "characters"), "Clothing & Heads");
+        if (sel.Hands) AddTree(Path.Combine(contentRoot, "hands"), "Hands & Gloves");
         if (sel.UserMods)
         {
-            AddTree(Path.Combine(sptRoot, "SPT_Runtime", "user", "mods"));
-            AddTree(Path.Combine(sptRoot, "BepInEx", "plugins"));
+            AddTree(Path.Combine(sptRoot, "SPT_Runtime", "user", "mods"), "Custom Mods");
+            AddTree(Path.Combine(sptRoot, "BepInEx", "plugins"), "Custom Mods");
         }
 
-        return files.ToList();
+        return map;
     }
 
-    public static void SaveBackupManifest(string backupRoot, List<BackupEntry> entries)
-    {
-        var manifest = new BackupManifest(DateTime.UtcNow, entries);
-        string json = JsonSerializer.Serialize(manifest, JsonOpts);
-        File.WriteAllText(Path.Combine(backupRoot, ManifestFileName), json);
-    }
-
-    public static BackupManifest? TryLoadBackupManifest(string backupFolder)
-    {
-        string manifestPath = Path.Combine(backupFolder, ManifestFileName);
-        if (!File.Exists(manifestPath)) return null;
-        string json = File.ReadAllText(manifestPath);
-        return JsonSerializer.Deserialize<BackupManifest>(json);
-    }
-
-    public static int RestoreBackup(string backupFolder, string fallbackTargetRoot, Action<int, int> onProgress)
-    {
-        BackupManifest? manifest = TryLoadBackupManifest(backupFolder);
-        if (manifest != null && manifest.Entries.Count > 0)
-        {
-            int restoredFromManifest = 0;
-            for (int i = 0; i < manifest.Entries.Count; i++)
-            {
-                BackupEntry entry = manifest.Entries[i];
-                string src = Path.Combine(backupFolder, entry.BackupRelativePath);
-                if (File.Exists(src))
-                {
-                    string? destDir = Path.GetDirectoryName(entry.OriginalFullPath);
-                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-                    File.Copy(src, entry.OriginalFullPath, overwrite: true);
-                    restoredFromManifest++;
-                }
-
-                if ((i + 1) % 10 == 0 || i + 1 == manifest.Entries.Count)
-                {
-                    onProgress(i + 1, manifest.Entries.Count);
-                }
-            }
-            return restoredFromManifest;
-        }
-
-        var backupFiles = Directory.GetFiles(backupFolder, "*", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        int restored = 0;
-
-        for (int i = 0; i < backupFiles.Length; i++)
-        {
-            string bakFile = backupFiles[i];
-            string rel = Path.GetRelativePath(backupFolder, bakFile);
-            string dest = Path.Combine(fallbackTargetRoot, rel);
-
-            if (Directory.Exists(Path.GetDirectoryName(dest)))
-            {
-                File.Copy(bakFile, dest, overwrite: true);
-                restored++;
-            }
-
-            if ((i + 1) % 10 == 0 || i + 1 == backupFiles.Length)
-            {
-                onProgress(i + 1, backupFiles.Length);
-            }
-        }
-
-        return restored;
-    }
+    public static List<string> CollectTargetBundles(PatchSelection sel, out string baseRootForBackup) =>
+        CollectCategorizedTargets(sel, out baseRootForBackup).Keys.ToList();
 }

@@ -7,6 +7,7 @@ public sealed class PatcherSettings
     public bool RememberSettings { get; set; } = true;
     public string SptRootPath { get; set; } = string.Empty;
     public bool CreateBackup { get; set; } = true;
+    public bool LightweightBackup { get; set; } = false;
     public string BackupRootPath { get; set; } = string.Empty;
 
     public bool Weapons { get; set; } = true;
