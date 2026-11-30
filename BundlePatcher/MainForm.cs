@@ -15,6 +15,8 @@ public sealed partial class MainForm : Form
     private readonly TextBox _customTargetBox;
     private readonly Button _pickCustomFolderBtn;
     private readonly Button _pickCustomFileBtn;
+    private Button _btnBrowseLoadout = null!;
+    private List<string>? _resolvedLoadoutTargets;
     private readonly Button _clearCustomBtn;
 
     private readonly ToggleSwitch _chkCreateBackup;
@@ -26,10 +28,14 @@ public sealed partial class MainForm : Form
     private readonly ProgressBar _progressBar;
     private readonly Label _statusLabel;
     private readonly TextBox _logBox;
+    private readonly PatcherSettings _settings;
+    private readonly ToggleSwitch _chkRememberSettings;
 
     public MainForm()
     {
-        Text = "TexturesHowIWant v2.0.0-alpha.1 — Offline SPT 4.1.* Bundle Patcher";
+        _settings = PatcherSettings.Load();
+
+        Text = "TexturesHowIWant v2.1.0-alpha.1 — Offline SPT 4.1.* Bundle Patcher";
         ClientSize = new Size(1260, 880);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -53,15 +59,20 @@ public sealed partial class MainForm : Form
         int lw = halfWidth - 36;
 
         leftCard.Controls.Add(CreateMutedLabel("SPT Root Folder (EscapeFromTarkov.exe)", lx, 46, lw));
-        _sptPathBox = CreateDarkTextBox(lx, 68, lw - 114, DetectInitialSptFolder());
+        string initialSpt = !string.IsNullOrWhiteSpace(_settings.SptRootPath) && Directory.Exists(_settings.SptRootPath)
+            ? _settings.SptRootPath
+            : DetectInitialSptFolder();
+        _sptPathBox = CreateDarkTextBox(lx, 68, lw - 114, initialSpt);
         _browseSptBtn = CreateFlatButton("Browse", lx + lw - 104, 67, 104, 30);
         _browseSptBtn.Click += (_, _) => PickFolder(_sptPathBox, "Select your main SPT folder");
         leftCard.Controls.AddRange([_sptPathBox, _browseSptBtn]);
 
-        _chkCreateBackup = CreateToggleRow(leftCard, "Create Backup && Manifest", lx, 118, lw, true);
-        leftCard.Controls.Add(CreateMutedLabel("Backup Destination (blank = SPT folder)", lx, 160, lw));
-        _backupRootBox = CreateDarkTextBox(lx, 182, lw - 114, string.Empty, "Default: <SPT>\\BundlePatcher_Backup");
-        _browseBackupBtn = CreateFlatButton("Browse", lx + lw - 104, 181, 104, 30);
+        _chkCreateBackup = CreateToggleRow(leftCard, "Create Backup && Manifest", lx, 112, lw, _settings.CreateBackup);
+        leftCard.Controls.Add(CreateMutedLabel("Backup Destination (blank = SPT folder)", lx, 152, lw));
+        _backupRootBox = CreateDarkTextBox(lx, 174, lw - 114, _settings.BackupRootPath, "Default: <SPT>\\BundlePatcher_Backup");
+        _backupRootBox.Enabled = _chkCreateBackup.Checked;
+        _browseBackupBtn = CreateFlatButton("Browse", lx + lw - 104, 173, 104, 30);
+        _browseBackupBtn.Enabled = _chkCreateBackup.Checked;
         _browseBackupBtn.Click += (_, _) => PickFolder(_backupRootBox, "Select backup destination folder");
         leftCard.Controls.AddRange([_backupRootBox, _browseBackupBtn]);
 
@@ -71,8 +82,11 @@ public sealed partial class MainForm : Form
             _browseBackupBtn.Enabled = _chkCreateBackup.Checked;
         };
 
-        var noteLbl = CreateMutedLabel("Offline SPT only — never use on live EFT.\nIn-game: Textures = Medium, Mip Streaming = OFF.", lx, 234, lw);
-        noteLbl.Height = 52;
+        _chkRememberSettings = CreateToggleRow(leftCard, "Remember Settings (settings.json)", lx, 218, lw, _settings.RememberSettings);
+        _chkRememberSettings.CheckedChanged += (_, _) => SaveCurrentSettings();
+
+        var noteLbl = CreateMutedLabel("Offline SPT only — never use on live EFT.", lx, 266, lw);
+        noteLbl.Height = 32;
         leftCard.Controls.Add(noteLbl);
         Controls.Add(leftCard);
 
@@ -83,31 +97,45 @@ public sealed partial class MainForm : Form
         int rowY = 50;
         int rowStep = 44;
 
-        _chkWeapons = CreateToggleRow(rightCard, "Weapons && Ammo (weapons, items\\ammo)", rx, rowY, rw, true); rowY += rowStep;
-        _chkMods = CreateToggleRow(rightCard, "Mods && Scopes (items\\mods)", rx, rowY, rw, true); rowY += rowStep;
-        _chkEquipment = CreateToggleRow(rightCard, "Gear && Armor (items\\equipment)", rx, rowY, rw, true); rowY += rowStep;
-        _chkCharacters = CreateToggleRow(rightCard, "Clothing && Heads (characters)", rx, rowY, rw, true); rowY += rowStep;
-        _chkHands = CreateToggleRow(rightCard, "Hands && Gloves (hands)", rx, rowY, rw, true); rowY += rowStep;
-        _chkUserMods = CreateToggleRow(rightCard, "Custom Mods (SPT_Runtime\\user\\mods && plugins)", rx, rowY, rw, false);
+        _chkWeapons = CreateToggleRow(rightCard, "Weapons && Ammo (weapons, items\\ammo)", rx, rowY, rw, _settings.Weapons); rowY += rowStep;
+        _chkMods = CreateToggleRow(rightCard, "Mods && Scopes (items\\mods)", rx, rowY, rw, _settings.Mods); rowY += rowStep;
+        _chkEquipment = CreateToggleRow(rightCard, "Gear && Armor (items\\equipment)", rx, rowY, rw, _settings.Equipment); rowY += rowStep;
+        _chkCharacters = CreateToggleRow(rightCard, "Clothing && Heads (characters)", rx, rowY, rw, _settings.Characters); rowY += rowStep;
+        _chkHands = CreateToggleRow(rightCard, "Hands && Gloves (hands)", rx, rowY, rw, _settings.Hands); rowY += rowStep;
+        _chkUserMods = CreateToggleRow(rightCard, "Custom Mods (SPT_Runtime\\user\\mods && plugins)", rx, rowY, rw, _settings.UserMods);
         Controls.Add(rightCard);
 
         y += topCardHeight + gap;
 
-        // MIDDLE CARD: Optional Single File or Custom Folder Override
-        var customCard = CreateCard(margin, y, fullWidth, 104, "Optional Override — Target a Folder or Single .bundle File");
-        _customTargetBox = CreateDarkTextBox(18, 50, fullWidth - 454, string.Empty, "Leave empty to use categories above, or pick a folder / .bundle...");
-        _customTargetBox.TextChanged += (_, _) => UpdatePresetEnabledState();
+        // MIDDLE CARD: Optional Profile Loadout, Folder, or Single .bundle Override
+        var customCard = CreateCard(margin, y, fullWidth, 104, "Optional Override — Target Equipped Profile Loadout, Folder, or Single .bundle");
+        _customTargetBox = CreateDarkTextBox(18, 50, fullWidth - 574, string.Empty, "Leave empty to use categories above, or pick Loadout / Folder / .bundle...");
+        _customTargetBox.TextChanged += (_, _) =>
+        {
+            if (!_customTargetBox.Text.StartsWith("[Profile Loadout]", StringComparison.Ordinal))
+            {
+                _resolvedLoadoutTargets = null;
+            }
+            UpdatePresetEnabledState();
+        };
 
-        _pickCustomFolderBtn = CreateFlatButton("Folder...", fullWidth - 424, 49, 130, 30);
+        _btnBrowseLoadout = CreateFlatButton("Loadout...", fullWidth - 544, 49, 130, 30);
+        _btnBrowseLoadout.Click += (_, _) => OnBrowseLoadout();
+
+        _pickCustomFolderBtn = CreateFlatButton("Folder...", fullWidth - 404, 49, 126, 30);
         _pickCustomFolderBtn.Click += (_, _) => PickFolder(_customTargetBox, "Select a folder containing .bundle files");
 
-        _pickCustomFileBtn = CreateFlatButton(".bundle...", fullWidth - 284, 49, 136, 30);
+        _pickCustomFileBtn = CreateFlatButton(".bundle...", fullWidth - 268, 49, 130, 30);
         _pickCustomFileBtn.Click += (_, _) => PickBundleFile();
 
-        _clearCustomBtn = CreateFlatButton("Clear", fullWidth - 138, 49, 120, 30);
-        _clearCustomBtn.Click += (_, _) => _customTargetBox.Clear();
+        _clearCustomBtn = CreateFlatButton("Clear", fullWidth - 128, 49, 110, 30);
+        _clearCustomBtn.Click += (_, _) =>
+        {
+            _resolvedLoadoutTargets = null;
+            _customTargetBox.Clear();
+        };
 
-        customCard.Controls.AddRange([_customTargetBox, _pickCustomFolderBtn, _pickCustomFileBtn, _clearCustomBtn]);
+        customCard.Controls.AddRange([_customTargetBox, _btnBrowseLoadout, _pickCustomFolderBtn, _pickCustomFileBtn, _clearCustomBtn]);
         Controls.Add(customCard);
         y += customCard.Height + gap;
 
@@ -157,5 +185,11 @@ public sealed partial class MainForm : Form
             Font = new Font("Consolas", 9.25f)
         };
         Controls.Add(_logBox);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        SaveCurrentSettings();
+        base.OnFormClosing(e);
     }
 }
