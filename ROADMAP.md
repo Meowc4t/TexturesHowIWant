@@ -19,13 +19,16 @@ This document tracks planned improvements following the `v2.0.0-alpha.1` release
 ---
 
 ## v2.1.0 (Storage & Workflow Enhancements)
+* **Profile Loadout Scanner (`Patch Equipped Loadout`):**
+  * Read the user's SPT profile JSON (`SPT_Runtime\user\profiles\<id>.json`) to inspect their currently equipped PMC gear, weapon build, attachments, ammo, clothing, head, and hands (`Inventory.equipment` + `Customization`).
+  * Resolve each `_tpl` ID to its exact `Prefab.path` via SPT's item/customization templates (plus any shared `CAB-...` texture dependencies) so players on **6 GB / 8 GB GPUs** can patch **only their equipped loadout** (~25–60 bundles, ~200 MB backup) in seconds instead of all 4,391 bundles.
 * **Lightweight Manifest Mode (In-Place Unpatch):**
   * Optional backup mode that records each patched bundle's path and the exact `PathID` list of modified `Texture2D` assets in `backup-manifest.json` (`< 1 MB` total) instead of duplicating `~20.8 GB` of raw `.bundle` files on disk.
   * Restores by flipping `m_IgnoreMipmapLimit` back to `false` on the recorded `PathID`s and repacking with `LZ4` (functionally identical in Unity, while retaining Full File Copy Backup as the default for byte-for-byte SPT file-hash preservation).
 * **Section-Tagged Incremental Backup & Restore:**
-  * Tag each entry in `backup-manifest.json` with its source category (`Weapons`, `Mods`, `Equipment`, `Characters`, `Hands`, `CustomMods`, `Override`).
+  * Tag each entry in `backup-manifest.json` with its source category (`Weapons`, `Mods`, `Equipment`, `Characters`, `Hands`, `CustomMods`, `Loadout`, `Override`).
   * **Selective Restore:** Allow users (such as 8 GB GPU players tuning VRAM usage) to roll back individual categories (e.g., `Characters` and `Equipment`) without restoring or re-patching the entire installation.
-  * **Incremental Patching:** Allow adding new categories to an existing patched installation without duplicating already-backed-up files or overwriting original vanilla backups.
+  * **Incremental Patching:** Allow adding new categories or newly equipped loadouts to an existing patched installation without duplicating already-backed-up files or overwriting original vanilla backups.
 
 ---
 
