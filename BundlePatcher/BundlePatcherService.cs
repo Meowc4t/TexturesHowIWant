@@ -165,7 +165,6 @@ public static partial class BundlePatcherService
         if (sel.Weapons)
         {
             AddTree(Path.Combine(contentRoot, "weapons"));
-            AddTree(Path.Combine(contentRoot, "items", "weapons"));
             AddTree(Path.Combine(contentRoot, "items", "mods"));
         }
         if (sel.Mods) AddTree(Path.Combine(contentRoot, "items", "mods"));
