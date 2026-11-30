@@ -29,7 +29,7 @@ public sealed partial class MainForm : Form
 
     public MainForm()
     {
-        Text = "TexturesHowIWant v2.0.0-alpha.1 — Offline SPT 4.1.* Bundle Patcher";
+        Text = "TexturesHowIWant v2.0.0-alpha.4 — Offline SPT 4.1.* Bundle Patcher";
         ClientSize = new Size(1260, 880);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
