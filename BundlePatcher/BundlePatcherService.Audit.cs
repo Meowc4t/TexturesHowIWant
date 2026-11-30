@@ -53,14 +53,15 @@ public static partial class BundlePatcherService
                         totalTextures++;
                         string texName = baseField["m_Name"].AsString;
                         AssetTypeValueField ignoreField = baseField["m_IgnoreMipmapLimit"];
+                        int mipCount = baseField["m_MipCount"].IsDummy ? 1 : baseField["m_MipCount"].AsInt;
 
-                        if (!ignoreField.IsDummy && ignoreField.AsBool)
+                        if ((!ignoreField.IsDummy && ignoreField.AsBool) || (ignoreField.IsDummy && mipCount <= 1))
                         {
                             promotedTextures++;
                         }
                         else
                         {
-                            unpromoted.Add($"{Path.GetFileName(bundlePath)} -> {texName} (IsDummy={ignoreField.IsDummy})");
+                            unpromoted.Add($"{Path.GetFileName(bundlePath)} -> {texName} (IsDummy={ignoreField.IsDummy}, Mips={mipCount})");
                         }
                     }
                 }

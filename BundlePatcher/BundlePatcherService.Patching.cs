@@ -74,7 +74,6 @@ public static partial class BundlePatcherService
                         }
 
                         bool fileModified = false;
-                        AssetTypeTemplateField? legacyTexTemplate = null;
 
                         foreach (AssetFileInfo texInfo in afileInst.file.GetAssetsOfType(AssetClassID.Texture2D))
                         {
@@ -92,24 +91,10 @@ public static partial class BundlePatcherService
                                     localTexCount++;
                                 }
                             }
-                            else if (TryUpgradeLegacyTexture2DTo2022(localAm, texInfo, baseField))
+                            else if (TrySliceLegacyTextureToMip0(texInfo, baseField))
                             {
                                 fileModified = true;
-                                legacyTexTemplate ??= baseField.TemplateField;
                                 localTexCount++;
-                            }
-                        }
-
-                        if (legacyTexTemplate != null)
-                        {
-                            afileInst.file.Metadata.UnityVersion = "2022.3.43f1";
-                            if (afileInst.file.Metadata.TypeTreeEnabled)
-                            {
-                                var ttType = afileInst.file.Metadata.FindTypeTreeTypeByID((int)AssetClassID.Texture2D);
-                                if (ttType != null)
-                                {
-                                    InsertMipmapLimitNodesIntoTypeTree(ttType, legacyTexTemplate);
-                                }
                             }
                         }
 
@@ -175,177 +160,90 @@ public static partial class BundlePatcherService
         return new PatchSummary(backedUp, patchedBundles, updatedTextures, skipped);
     }
 
-    private static bool TryUpgradeLegacyTexture2DTo2022(
-        AssetsManager am,
-        AssetFileInfo texInfo,
-        AssetTypeValueField oldBaseField)
+    private static bool TrySliceLegacyTextureToMip0(AssetFileInfo texInfo, AssetTypeValueField baseField)
     {
-        var cldb = am.LoadClassDatabaseFromPackage("2022.3.43f1");
-        if (cldb == null) return false;
+        var mipCountField = baseField["m_MipCount"];
+        if (mipCountField.IsDummy || mipCountField.AsInt <= 1)
+            return false;
 
-        var cldbType = cldb.FindAssetClassByID((int)AssetClassID.Texture2D);
-        if (cldbType == null) return false;
+        var imageCountField = baseField["m_ImageCount"];
+        if (!imageCountField.IsDummy && imageCountField.AsInt > 1)
+            return false;
 
-        var newTemplate = new AssetTypeTemplateField();
-        newTemplate.FromClassDatabase(cldb, cldbType, false);
+        int width = baseField["m_Width"].AsInt;
+        int height = baseField["m_Height"].AsInt;
+        int format = baseField["m_TextureFormat"].AsInt;
 
-        AssetTypeValueField newBaseField = ValueBuilder.DefaultValueFieldFromTemplate(newTemplate);
-        CopyMatchingFields(oldBaseField, newBaseField);
+        int mip0Bytes = GetMip0ByteSize(width, height, format);
+        if (mip0Bytes <= 0)
+            return false;
 
-        var newIgnore = newBaseField["m_IgnoreMipmapLimit"];
-        if (newIgnore.IsDummy) return false;
-        newIgnore.AsBool = true;
+        var streamData = baseField["m_StreamData"];
+        uint streamSize = !streamData.IsDummy ? streamData["size"].AsUInt : 0u;
 
-        var newGroup = newBaseField["m_MipmapLimitGroupName"];
-        if (!newGroup.IsDummy) newGroup.AsString = string.Empty;
+        if (streamSize > 0)
+        {
+            if (mip0Bytes >= streamSize)
+                return false;
 
-        texInfo.SetNewData(newBaseField);
+            streamData["size"].AsUInt = (uint)mip0Bytes;
+        }
+        else
+        {
+            var imgField = baseField["image data"];
+            if (imgField.IsDummy || imgField.Value == null)
+                return false;
+
+            byte[] oldBytes = imgField.AsByteArray ?? Array.Empty<byte>();
+            if (mip0Bytes >= oldBytes.Length)
+                return false;
+
+            byte[] mip0Slice = new byte[mip0Bytes];
+            Buffer.BlockCopy(oldBytes, 0, mip0Slice, 0, mip0Bytes);
+            imgField.AsByteArray = mip0Slice;
+        }
+
+        mipCountField.AsInt = 1;
+
+        var completeSizeField = baseField["m_CompleteImageSize"];
+        if (!completeSizeField.IsDummy)
+            completeSizeField.AsInt = mip0Bytes;
+
+        texInfo.SetNewData(baseField);
         return true;
     }
 
-
-    private static void CopyMatchingFields(AssetTypeValueField src, AssetTypeValueField dst)
+    private static int GetMip0ByteSize(int width, int height, int textureFormat)
     {
-        if (src == null || dst == null || src.IsDummy || dst.IsDummy) return;
+        if (width <= 0 || height <= 0)
+            return 0;
 
-        if (src.TemplateField.IsArray && dst.TemplateField.IsArray)
+        long blocksW = (width + 3L) / 4L;
+        long blocksH = (height + 3L) / 4L;
+        long blocks = blocksW * blocksH;
+        long pixels = (long)width * height;
+
+        long bytes = textureFormat switch
         {
-            var srcChildren = src.TemplateField.Children;
-            if (srcChildren != null && srcChildren.Count >= 2 && srcChildren[1].ValueType == AssetValueType.UInt8)
-            {
-                byte[] bytes = src.Value != null ? (src.AsByteArray ?? Array.Empty<byte>()) : Array.Empty<byte>();
-                dst.Value = new AssetTypeValue(AssetValueType.ByteArray, bytes);
-                return;
-            }
-
-            int count = src.Children?.Count ?? 0;
-            var dstChildrenTemplates = dst.TemplateField.Children;
-            if (dstChildrenTemplates == null || dstChildrenTemplates.Count < 2) return;
-
-            var itemTemplate = dstChildrenTemplates[1];
-            var newChildren = new List<AssetTypeValueField>(count);
-            for (int i = 0; i < count; i++)
-            {
-                var childDst = ValueBuilder.DefaultValueFieldFromTemplate(itemTemplate);
-                CopyMatchingFields(src.Children![i], childDst);
-                newChildren.Add(childDst);
-            }
-            dst.Children = newChildren;
-            dst.Value = new AssetTypeValue(AssetValueType.Array, new AssetTypeArrayInfo { size = count });
-            return;
-        }
-
-        if ((src.Children == null || src.Children.Count == 0) &&
-            (dst.Children == null || dst.Children.Count == 0))
-        {
-            if (src.Value != null)
-            {
-                dst.Value = new AssetTypeValue(src.Value.ValueType, src.Value.AsObject);
-            }
-            return;
-        }
-
-        if (dst.Children == null) return;
-        foreach (var dstChild in dst.Children)
-        {
-            var srcChild = src[dstChild.FieldName];
-            if (srcChild != null && !srcChild.IsDummy)
-            {
-                CopyMatchingFields(srcChild, dstChild);
-            }
-        }
-    }
-
-    private static void InsertMipmapLimitNodesIntoTypeTree(TypeTreeType ttType, AssetTypeTemplateField oldTexTemplate)
-    {
-        byte[] oldBuf = ttType.StringBufferBytes ?? Array.Empty<byte>();
-        byte[] addBytes = System.Text.Encoding.ASCII.GetBytes("m_IgnoreMipmapLimit\0m_MipmapLimitGroupName\0");
-        uint ignoreNameOffset = (uint)oldBuf.Length;
-        uint groupNameOffset = (uint)(oldBuf.Length + "m_IgnoreMipmapLimit\0".Length);
-
-        byte[] newBuf = new byte[oldBuf.Length + addBytes.Length];
-        Buffer.BlockCopy(oldBuf, 0, newBuf, 0, oldBuf.Length);
-        Buffer.BlockCopy(addBytes, 0, newBuf, oldBuf.Length, addBytes.Length);
-        ttType.StringBufferBytes = newBuf;
-
-        int mipCountIdx = -1;
-        int nameIdx = -1;
-        uint boolTypeOffset = 0;
-        uint stringTypeOffset = 0;
-        int level1Idx = -1;
-
-        for (int i = 0; i < ttType.Nodes.Count; i++)
-        {
-            var n = ttType.Nodes[i];
-            if (n.Level != 1) continue;
-
-            level1Idx++;
-            if (level1Idx >= oldTexTemplate.Children.Count) break;
-
-            var tf = oldTexTemplate.Children[level1Idx];
-            if (tf.Type == "bool" && boolTypeOffset == 0) boolTypeOffset = n.TypeStrOffset;
-            if (tf.Type == "string" && stringTypeOffset == 0) stringTypeOffset = n.TypeStrOffset;
-            if (tf.Name == "m_MipCount") mipCountIdx = i;
-            if (tf.Name == "m_Name") nameIdx = i;
-        }
-
-        if (mipCountIdx < 0) return;
-
-        var stringChildTemplates = new List<TypeTreeNode>();
-        if (nameIdx >= 0)
-        {
-            for (int j = nameIdx + 1; j < ttType.Nodes.Count && ttType.Nodes[j].Level > 1; j++)
-            {
-                stringChildTemplates.Add(ttType.Nodes[j]);
-            }
-        }
-
-        int insertAt = mipCountIdx + 1;
-        var toInsert = new List<TypeTreeNode>
-        {
-            new TypeTreeNode
-            {
-                Version = 1,
-                Level = 1,
-                TypeFlags = 0,
-                TypeStrOffset = boolTypeOffset,
-                NameStrOffset = ignoreNameOffset,
-                ByteSize = 1,
-                Index = 0,
-                MetaFlags = 0
-            },
-            new TypeTreeNode
-            {
-                Version = 1,
-                Level = 1,
-                TypeFlags = 0,
-                TypeStrOffset = stringTypeOffset,
-                NameStrOffset = groupNameOffset,
-                ByteSize = -1,
-                Index = 0,
-                MetaFlags = 0x4000
-            }
+            // 4x4 block-compressed (8 bytes per block)
+            10 or 26 or 34 or 45 or 46 => blocks * 8L,
+            // 4x4 block-compressed (16 bytes per block)
+            12 or 24 or 25 or 27 or 47 => blocks * 16L,
+            // Uncompressed 1 byte/pixel
+            1 or 63 => pixels,
+            // Uncompressed 2 bytes/pixel
+            2 or 7 or 9 or 13 or 62 => pixels * 2L,
+            // Uncompressed 3 bytes/pixel
+            3 => pixels * 3L,
+            // Uncompressed 4 bytes/pixel
+            4 or 5 or 14 or 18 or 64 => pixels * 4L,
+            // Uncompressed 8 bytes/pixel
+            17 or 19 or 66 => pixels * 8L,
+            // Uncompressed 16 bytes/pixel
+            20 => pixels * 16L,
+            _ => 0L
         };
 
-        foreach (var child in stringChildTemplates)
-        {
-            toInsert.Add(new TypeTreeNode
-            {
-                Version = child.Version,
-                Level = child.Level,
-                TypeFlags = child.TypeFlags,
-                TypeStrOffset = child.TypeStrOffset,
-                NameStrOffset = child.NameStrOffset,
-                ByteSize = child.ByteSize,
-                Index = child.Index,
-                MetaFlags = child.MetaFlags
-            });
-        }
-
-        ttType.Nodes.InsertRange(insertAt, toInsert);
-        for (int k = 0; k < ttType.Nodes.Count; k++)
-        {
-            ttType.Nodes[k].Index = (uint)k;
-        }
+        return bytes is > 0 and <= int.MaxValue ? (int)bytes : 0;
     }
 }
